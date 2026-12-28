@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""
+ki-news – Wöchentlicher KI-News-Builder
+=======================================
+Holt RSS-/Atom-Feeds seriöser Quellen, filtert KI-relevante Artikel der
+letzten N Tage (Standard: 7), sortiert sie in Rubriken und erzeugt eine
+statische HTML-Seite mit Wochenrückblick.
+
+Nur Python-Standardbibliothek, keine Abhängigkeiten.
+
+Aufruf:
+    python build.py [--tage 7] [--out index.html]
+"""
+
+import argparse
+import datetime
+import html
+import json
+import re
+import sys
+import urllib.request
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+ATOM_NS = "{http://www.w3.org/2005/Atom}"
+
+SECTIONS = [
+    ("Sicherheit", "🔒"),
+    ("EU-KI", "🇪🇺"),
+    ("Lokale LLMs", "💻"),
+    ("KI-Entwicklung", "🤖"),
+]
+
+# Nur Artikel, die KI-touchen (für Quellen ohne feste Rubrik)
+AI_RE = re.compile(
+    r"(k[üu]nstliche\s+intelligenz|\bKI\b|\bAI\b|artificial intelligence|"
+    r"machine learning|deep learning|\bLLMs?\b|language model|"
+    r"chatbot|chat[- ]bot|\bGPT\b|Claude|Gemini|Llama|Mistral|OpenAI|"
+    r"Anthropic|Stability AI|Midjourney|Neural|Transformer|Diffusion|"
+    r"generativ|genAI|foundation model|gro[ßt]e Sprachmodelle|"
+    r"Textgenerator|KI-Modell|AI-Modell)",
+    re.IGNORECASE,
+)
+
+SEC_RE = re.compile(
+    r"(sicherheit|security|cyber|malware|ransomware|phishing|"
+    r"vulnerabilit|vulnerab|CVE|zero[- ]day|data breach|"
+    r"daten leak|datendiebstahl|hack(er)?s?\b|hackerangriff|"
+    r"Angriff|attack|b[üu]rgenschutz|Adversarial)",
+    re.IGNORECASE,
+)
+
+LOCAL_RE = re.compile(
+    r"(ollama|llama[-.]cpp|llamafile|gguf|ggml|"
+    r"local\s+(model|llm|ai|inference)|lokal(en)?\s+(modell|llm|ki|sprachmodell)|"
+    r"on[- ]device|on-device|quant(isiert|isier|is(ation|ized))|"
+    r"self[- ]hosted|vLLM|LM[- ]Studio|koboldcpp|exllama|"
+    r"local\s+LLM|Open[- ]Weights?|open[- ]source\s+(model|weights))",
+    re.IGNORECASE,
+)
+
+# Werbe-/Listen-Artikel, die keine echten KI-News sind
+NOISE_RE = re.compile(r"^(heise-Angebot|Angebot:|Die jüngsten Themen)", re.IGNORECASE)
+
+EU_RE = re.compile(
+    r"(\bEU\b|European Union|European Commission|AI Act|"
+    r"European AI|KI[- ]Akt|KI[- ]Gesetz|KI[- ]Strategie|"
+    r"AI Watch|DSGVO|GDPR|Br[üu]ssel|Brussels|"
+    r"digitale Strategie|digital strategy|AI Office)",
+    re.IGNORECASE,
+)
+
+
+def to_utc(dt):
+    """Alle Zeitstempel auf UTC normalisieren (aware)."""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(datetime.timezone.utc)
+
+
+def strip_html(s: str) -> str:
+    s = html.unescape(s or "")
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def parse_date(s):
+    s = (s or "").strip()
+    if not s:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        pass
+    try:
+        return parsedate_to_datetime(s)
+    except (TypeError, ValueError):
+        return None
+
+
+def fetch(url: str) -> bytes:
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "ki-news/1.0 (weekly digest builder)"}
+    )
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read()
+
+
+def parse_feed(raw: bytes, source_name: str):
+    """Parst RSS 2.0 und Atom (ET handhabt die XML-Declarierung/Encoding selbst)."""
+    root = ET.fromstring(raw)
+    out = []
+
+    entries = root.findall(ATOM_NS + "entry")
+    if entries:  # Atom
+        for e in entries:
+            title = strip_html(e.findtext(ATOM_NS + "title") or "")
+            link = None
+            for l in e.findall(ATOM_NS + "link"):
+                if l.get("rel") in (None, "alternate"):
+                    link = l.get("href")
+                    break
+            if not link:
+                link = (e.findtext(ATOM_NS + "id") or "").strip()
+            date = parse_date(e.findtext(ATOM_NS + "published") or e.findtext(ATOM_NS + "updated"))
+            summary = ""
+            c = e.find(ATOM_NS + "content")
+            if c is not None:
+                summary = strip_html(c.text or "")
+            if not summary:
+                summary = strip_html(e.findtext(ATOM_NS + "summary") or "")
+            out.append({"title": title, "link": link, "date": date,
+                        "summary": summary, "source": source_name})
+    else:  # RSS 2.0
+        for item in root.findall("./channel/item"):
+            title = strip_html(item.findtext("title") or "")
+            link = (item.findtext("link") or "").strip()
+            date = parse_date(item.findtext("pubDate"))
+            summary = strip_html(item.findtext("description") or "")
+            out.append({"title": title, "link": link, "date": date,
+                        "summary": summary, "source": source_name})
+    return out
+
+
+def classify(item, source):
+    """Liefert Rubrik oder None (-> Artikel wird verworfen)."""
+    text = f"{item['title']} {item['summary']}"
+    if NOISE_RE.search(item["title"]):
+        return None
+    if source.get("section"):
+        # Bei allgemeinen Quellen mit fester Rubrik (z. B. EU-Kommission)
+        # trotzdem nur KI-relevante Items durchlassen.
+        if source.get("require_ai") and not AI_RE.search(text):
+            return None
+        return source["section"]
+    if not AI_RE.search(text):
+        return None
+    if SEC_RE.search(text):
+        return "Sicherheit"
+    if EU_RE.search(text):
+        return "EU-KI"
+    if LOCAL_RE.search(text):
+        return "Lokale LLMs"
+    return "KI-Entwicklung"
+
+
+def build(days: int, out_path: Path):
+    sources = json.loads((BASE / "sources.json").read_text(encoding="utf-8"))["sources"]
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cutoff = now - datetime.timedelta(days=days)
+
+    collected, errors, stats = [], [], {}
+    for src in sources:
+        try:
+            text = fetch(src["url"])
+            items = parse_feed(text, src["name"])
+            kept = 0
+            for it in items:
+                if it["date"] and to_utc(it["date"]) < cutoff:
+                    continue  # zu alt
+                if it["date"] is None and src.get("section"):
+                    kept += 0  # unbekannte Datum bei Fix-Rubriken: droppen
+                    continue
+                rubrik = classify(it, src)
+                if rubrik is None:
+                    continue
+                it["rubrik"] = rubrik
+                it["lang"] = src.get("lang", "")
+                collected.append(it)
+                kept += 1
+            stats[src["name"]] = f"{len(items)} Einträge, {kept} relevant"
+        except Exception as e:
+            errors.append(f"{src['name']}: {type(e).__name__}: {e}")
+            stats[src["name"]] = f"FEHLER: {e}"
+
+    # Deduplizierung nach Link
+    seen, unique = set(), []
+    for it in collected:
+        key = (it["link"] or it["title"]).lower().rstrip("/")
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(it)
+
+    # Sortierung: neueste zuerst, pro Rubrik max. 14
+    sections_html, per_section = {}, {}
+    for name, icon in SECTIONS:
+        per_section[name] = [
+            it for it in sorted(unique, key=lambda i: i["date"] or cutoff, reverse=True)
+            if it["rubrik"] == name
+        ][:14]
+
+    # Wochenrückblick: Highlights aus vertrauenswürdigen News-Quellen, sonst beliebige
+    news_sources = {"Heise online", "Golem.de", "tagesschau"}
+    highlights = [i for i in unique if i["source"] in news_sources][:8]
+    if len(highlights) < 5:
+        highlights += [i for i in unique if i not in highlights][:8 - len(highlights)]
+
+    period_start = (now - datetime.timedelta(days=days)).date()
+    period_end = now.date()
+    date_fmt = "%d.%m.%Y"
+
+    parts = []
+    parts.append(f"""<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KI-Wochenrückblick – {period_start.strftime(date_fmt)} bis {period_end.strftime(date_fmt)}</title>
+<style>
+  :root {{
+    --bg: #0b0f17; --panel: #131a26; --panel-hi: #182231;
+    --line: #24304a; --line-hi: #33436b;
+    --text: #eef2f8; --muted: #93a1b8; --dim: #8b99b5;
+    --accent: #6e9bfa; --glow: rgba(110,155,250,.14);
+    --c-sec: #f27d72; --c-eu: #6e9bfa; --c-local: #58c98e; --c-dev: #b58cff;
+  }}
+  * {{ box-sizing: border-box; }}
+  html {{ scroll-behavior: smooth; }}
+  body {{ margin: 0; background: var(--bg); color: var(--text);
+         font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+         line-height: 1.6; -webkit-font-smoothing: antialiased; }}
+  .wrap {{ max-width: 920px; margin: 0 auto; padding: 0 20px 56px; }}
+
+  /* Hero */
+  .hero {{ position: relative; padding: 44px 0 30px; margin-bottom: 26px;
+          background:
+            radial-gradient(600px 300px at 85% -10%, var(--glow), transparent 70%),
+            radial-gradient(500px 260px at 10% 110%, rgba(181,140,255,.10), transparent 70%);
+          border-bottom: 1px solid var(--line); }}
+  .hero .kicker {{ display: inline-flex; align-items: center; gap: 10px;
+    color: var(--muted); font-size: .8rem; letter-spacing: .12em;
+    text-transform: uppercase; margin-bottom: 10px; }}
+  .hero .kicker .dot {{ width: 8px; height: 8px; border-radius: 50%;
+    background: var(--accent); box-shadow: 0 0 10px var(--accent); }}
+  .hero h1 {{ margin: 0 0 10px; font-size: clamp(1.7rem, 4vw, 2.4rem);
+    font-weight: 700; letter-spacing: -.02em; color: var(--text); }}
+  .hero h1::after {{ content: ""; display: block; width: 74px; height: 4px;
+    margin-top: 8px; border-radius: 2px;
+    background: linear-gradient(90deg, var(--accent), var(--c-dev)); }}
+  .hero .period {{ display: inline-flex; gap: 8px; align-items: baseline;
+    background: var(--panel); border: 1px solid var(--line-hi);
+    border-radius: 999px; padding: 8px 18px; font-size: .92rem; color: var(--muted); }}
+  .hero .period strong {{ color: var(--text); font-weight: 600; }}
+  .hero .created {{ margin-left: 12px; color: var(--dim); font-size: .8rem; }}
+
+  /* Wochenrückblick */
+  .summary {{ background: linear-gradient(180deg, var(--panel-hi), var(--panel));
+    border: 1px solid var(--line-hi); border-radius: 16px;
+    padding: 20px 24px; margin-bottom: 34px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.35); }}
+  .summary h2 {{ display: flex; align-items: center; gap: 10px;
+    margin: 0 0 6px; font-size: 1.02rem; letter-spacing: -.01em; }}
+  .summary .tag {{ background: var(--glow); border: 1px solid var(--line-hi);
+    color: var(--accent); border-radius: 999px; padding: 3px 10px;
+    font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; }}
+  .summary .hint {{ margin: 0 0 14px; color: var(--muted); font-size: .88rem; }}
+  .summary ol {{ margin: 0; padding: 0; list-style: none; counter-reset: hl; }}
+  .summary li {{ counter-increment: hl; display: flex; gap: 14px;
+    padding: 10px 0; border-top: 1px dashed var(--line); }}
+  .summary li::before {{ content: counter(hl); flex: 0 0 26px; height: 26px;
+    display: grid; place-items: center; border-radius: 8px;
+    background: var(--panel); border: 1px solid var(--line-hi);
+    color: var(--accent); font-size: .78rem; font-weight: 700; }}
+  .summary li a {{ color: var(--text); text-decoration: none; font-weight: 600; }}
+  .summary li a:hover {{ color: var(--accent); }}
+  .summary .src {{ color: var(--dim); font-size: .78rem; white-space: nowrap; }}
+  .summary .lead {{ margin: 3px 0 0; color: var(--muted); font-size: .85rem; }}
+
+  /* Rubriken */
+  .rubrik-head {{ display: flex; align-items: center; gap: 12px;
+    margin: 34px 0 14px; padding-left: 2px; }}
+  .rubrik-head .chip {{ width: 38px; height: 38px; display: grid; place-items: center;
+    border-radius: 12px; font-size: 1.15rem;
+    background: var(--panel); border: 1px solid var(--line-hi);
+    box-shadow: 0 4px 14px rgba(0,0,0,.3); }}
+  .rubrik-head h2 {{ margin: 0; font-size: 1.18rem; font-weight: 700; letter-spacing: -.01em; }}
+  .rubrik-head .count {{ padding: 3px 10px; border-radius: 999px;
+    font-size: .74rem; font-weight: 600; color: var(--muted);
+    background: var(--panel); border: 1px solid var(--line); }}
+  .rubrik-head .bar {{ flex: 1; height: 1px; background: var(--line); }}
+  .rubrik-head.s-sec .chip {{ border-color: var(--c-sec); }}
+  .rubrik-head.s-eu  .chip {{ border-color: var(--c-eu);  }}
+  .rubrik-head.s-local .chip {{ border-color: var(--c-local); }}
+  .rubrik-head.s-dev .chip {{ border-color: var(--c-dev); }}
+
+  /* Artikel-Karten */
+  article.card {{ background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 15px 18px; margin-bottom: 10px;
+    transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }}
+  article.card:hover {{ transform: translateY(-2px); border-color: var(--line-hi);
+    box-shadow: 0 12px 30px rgba(0,0,0,.4); background: var(--panel-hi); }}
+  article.card h3 {{ margin: 0 0 8px; font-size: 1rem; font-weight: 600; letter-spacing: -.01em; }}
+  article.card h3 a {{ color: var(--text); text-decoration: none; }}
+  article.card h3 a:hover {{ color: var(--accent); }}
+  .meta {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    color: var(--dim); font-size: .78rem; }}
+  .meta .badge {{ background: var(--panel-hi); border: 1px solid var(--line);
+    border-radius: 999px; padding: 2px 9px; color: var(--muted); }}
+  .lead {{ margin: 8px 0 0; color: #b9c4d4; font-size: .89rem; }}
+  .empty {{ color: var(--dim); font-size: .88rem; margin: 4px 0; }}
+
+  /* Footer */
+  footer {{ margin-top: 40px; border-top: 1px solid var(--line); padding-top: 18px;
+    color: var(--muted); font-size: .84rem; }}
+  footer h3 {{ font-size: .8rem; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--dim); margin: 0 0 10px; }}
+  footer ul {{ margin: 0; padding: 0; list-style: none;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; }}
+  footer li {{ background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px 12px; }}
+  footer .st {{ color: var(--dim); }}
+  footer .note {{ margin-top: 14px; color: var(--dim); font-size: .8rem; }}
+  code {{ background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }}
+  @media (max-width: 640px) {{ .wrap {{ padding: 0 14px 40px; }} .hero {{ padding: 30px 0 20px; }} }}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="hero">
+  <div class="kicker"><span class="dot"></span> Wöchentlicher KI-Digest · automatisch kuratiert</div>
+  <h1>KI-Wochenrückblick</h1>
+  <div class="period"><strong>{period_start.strftime(date_fmt)}</strong> – <strong>{period_end.strftime(date_fmt)}</strong></div>
+  <span class="created">erstellt {now.strftime("%d.%m.%Y %H:%M")} UTC</span>
+</div>
+""")
+
+    # Wochenrückblick-Block
+    parts.append('<section class="summary"><h2>Wochenrückblick '
+                 '<span class="tag">Das Wichtigste in Kürze</span></h2>')
+    parts.append('<p class="hint">Die maßgeblichsten KI-Meldungen der Woche – '
+                 'automatisch aus den Titeln und Anrissen der Quellen gewählt:</p><ol>')
+    for it in highlights[:8]:
+        lead = strip_html(it["summary"])[:220]
+        parts.append(
+            f'<li><div><a href="{html.escape(it["link"])}">{html.escape(it["title"])}</a>'
+            f'<span class="src"> · {html.escape(it["source"])}</span>'
+            + (f'<p class="lead">{html.escape(lead)}…</p>' if lead else "")
+            + "</div></li>"
+        )
+    parts.append("</ol></section>")
+
+    # Rubriken
+    sec_cls = ["s-sec", "s-eu", "s-local", "s-dev"]
+    for i, (name, icon) in enumerate(SECTIONS):
+        items = per_section[name]
+        parts.append(
+            f'<div class="rubrik-head {sec_cls[i]}"><span class="chip">{icon}</span>'
+            f'<h2>{html.escape(name)}</h2>'
+            f'<span class="count">{len(items)} Artikel</span><span class="bar"></span></div>'
+        )
+        if not items:
+            parts.append('<p class="empty">Keine passenden Artikel in diesem Zeitraum.</p>')
+            continue
+        for it in items:
+            lead = strip_html(it["summary"])[:300]
+            datum = it["date"].strftime("%d.%m.%Y") if it["date"] else "–"
+            parts.append(
+                f'<article class="card"><h3><a href="{html.escape(it["link"])}">'
+                f'{html.escape(it["title"])}</a></h3>'
+                f'<div class="meta"><span class="badge">{html.escape(it["source"])}</span>'
+                f'<span class="badge">{datum}</span>'
+                + (f'<span class="badge">{html.escape(it["lang"].upper())}</span>' if it.get("lang") else "")
+                + "</div>"
+                + (f'<p class="lead">{html.escape(lead)}{"…" if len(strip_html(it["summary"])) > 300 else ""}</p>'
+                   if lead else "")
+                + "</article>"
+            )
+
+    # Quellen-Footer
+    parts.append("<footer><h3>Quellen &amp; Abruf-Status</h3><ul>")
+    for src in sources:
+        parts.append(f"<li>{html.escape(src['name'])} – "
+                     f"{html.escape(src.get('note', ''))} – "
+                     f"<span class='st'>{html.escape(stats.get(src['name'], '?'))}</span></li>")
+    if errors:
+        parts.append(f"<li>Hinweis: {len(errors)} Quelle(n) nicht erreichbar "
+                     f"bei diesem Lauf – beim nächsten Lauf wird erneut versucht.</li>")
+    parts.append("</ul><p class='note'>Erzeugt von <code>build.py</code> – "
+                 "nur Standardbibliothek, keine externen Abhängigkeiten.</p></footer>")
+    parts.append("</div></body></html>")
+
+    out_path.write_text("\n".join(parts), encoding="utf-8")
+    total = sum(len(v) for v in per_section.values())
+    print(f"Fertig: {out_path}")
+    print(f"  Zeitraum: {period_start} bis {period_end} ({days} Tage)")
+    print(f"  Artikel: {total} gesamt | " + " | ".join(f"{n}: {len(per_section[n])}" for n, _ in SECTIONS))
+    for e in errors:
+        print(f"  WARNUNG {e}")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tage", type=int, default=7, help="Zeitraum in Tagen (Default 7)")
+    ap.add_argument("--out", default=str(BASE / "index.html"), help="Zieldatei der HTML-Seite")
+    args = ap.parse_args()
+    build(args.tage, Path(args.out))

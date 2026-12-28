@@ -1,0 +1,39 @@
+name: Wöchentlicher KI-Digest
+
+# Baut die Seite automatisch jede Woche neu und committed das Ergebnis.
+# Zusätzlich manuell Startbar über "Run workflow" (workflow_dispatch).
+
+on:
+  schedule:
+    - cron: "30 4 * * 1"   # jeden Montag um 04:30 UTC (05:30 MEZ/06:30 MESZ)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repo holend
+        uses: actions/checkout@v4
+
+      - name: Python einrichten
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Seite bauen
+        run: python build.py
+
+      - name: Ergebnis committen (nur bei Änderungen)
+        run: |
+          git config user.name "ki-news-bot"
+          git config user.email "ki-news-bot@users.noreply.github.com"
+          git add index.html
+          if git diff --staged --quiet; then
+            echo "Keine Änderungen – nichts zu committen."
+          else
+            git commit -m "Automatischer Wochenrückblick vom $(date +'%d.%m.%Y')"
+            git push
+          fi

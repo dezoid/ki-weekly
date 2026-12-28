@@ -1,0 +1,61 @@
+{
+  "sources": [
+    {
+      "name": "Heise online",
+      "url": "https://www.heise.de/rss/heise-atom.xml",
+      "lang": "de",
+      "section": null,
+      "note": "Breites IT-/Security-/KI-News-Portfolio, deutschsprachig"
+    },
+    {
+      "name": "Golem.de",
+      "url": "https://www.golem.de/rss.php",
+      "lang": "de",
+      "section": null,
+      "note": "IT-News, Entwickler-/Security-Fokus"
+    },
+    {
+      "name": "tagesschau",
+      "url": "https://www.tagesschau.de/xml/rss2/",
+      "lang": "de",
+      "section": null,
+      "note": "Allgemeine Nachrichten, KI-relevante Meldungen werden gefiltert"
+    },
+    {
+      "name": "arXiv – Artificial Intelligence",
+      "url": "http://rss.arxiv.org/rss/cs.AI",
+      "lang": "en",
+      "section": "KI-Entwicklung",
+      "note": "Forschungspreprints, KI"
+    },
+    {
+      "name": "arXiv – Computation and Language",
+      "url": "http://rss.arxiv.org/rss/cs.CL",
+      "lang": "en",
+      "section": "KI-Entwicklung",
+      "note": "Forschungspreprints, Sprachmodelle/NLP"
+    },
+    {
+      "name": "arXiv – Machine Learning",
+      "url": "http://rss.arxiv.org/rss/cs.LG",
+      "lang": "en",
+      "section": "KI-Entwicklung",
+      "note": "Forschungspreprints, Machine Learning"
+    },
+    {
+      "name": "Hugging Face Blog",
+      "url": "https://huggingface.co/blog/feed.xml",
+      "lang": "en",
+      "section": null,
+      "note": "Modelle, Werkzeuge, lokale LLMs"
+    },
+    {
+      "name": "EU-Kommission Press Corner",
+      "url": "https://ec.europa.eu/commission/presscorner/api/rss?language=en",
+      "lang": "en",
+      "section": "EU-KI",
+      "require_ai": true,
+      "note": "Offizielle EU-Pressemitteilungen (AI Act, KI-Strategie, DSGVO)"
+    }
+  ]
+}
