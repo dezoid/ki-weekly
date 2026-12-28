@@ -79,6 +79,20 @@
       "lang": "en",
       "section": null,
       "note": "AI-Kommentare und -Analyse, auch lokale LLMs; nur KI-relevante Posts"
+    },
+    {
+      "name": "Spiegel Online",
+      "url": "https://www.spiegel.de/index.rss",
+      "lang": "de",
+      "section": null,
+      "note": "Breites Nachrichtenportfolio, deutschsprachig; nur KI-relevante Meldungen"
+    },
+    {
+      "name": "Reuters (via Google News)",
+      "url": "https://news.google.com/rss/search?q=site:reuters.com%20(AI%20OR%20%22artificial%20intelligence%22)&hl=en-US&gl=US&ceid=US:en",
+      "lang": "en",
+      "section": null,
+      "note": "Reuters hat keinen öffentlichen RSS; KI-Meldungen per Google-News-Abfrage umwegen"
     }
   ]
 }

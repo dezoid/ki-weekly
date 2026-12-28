@@ -139,6 +139,8 @@ def parse_feed(raw: bytes, source_name: str):
     else:  # RSS 2.0
         for item in root.findall("./channel/item"):
             title = strip_html(item.findtext("title") or "")
+            # Google-News-Titel hängen den Publisher an: "Titel - Reuters" -> abtrennen
+            title = re.sub(r"\s+[-–]\s+Reuters\s*$", "", title)
             link = (item.findtext("link") or "").strip()
             date = parse_date(item.findtext("pubDate"))
             summary = strip_html(item.findtext("description") or "")
@@ -213,6 +215,24 @@ def build(days: int, out_path: Path):
             continue
         seen.add(key)
         unique.append(it)
+
+    # Deduplizierung ähnlicher Titel: gleiche Meldung aus mehreren Quellen
+    # (z. B. Heise + Golem + Spiegel) -> nur der erste (neueste kommt später in der Sortierung).
+    def title_sig(s):
+        return set(re.sub(r"[^a-zäöüß0-9]+", " ", s.lower()).split()) - {"reuters"}
+
+    deduped, sigs = [], []
+    # Neuere Artikel zuerst, damit bei Dubletten der aktuellere Standing bleibt
+    for it in sorted(unique, key=lambda i: i["date"] or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc), reverse=True):
+        w = title_sig(it["title"])
+        if not w:
+            deduped.append(it)
+            continue
+        if any(len(w & s) / len(w | s) >= 0.7 for s in sigs):
+            continue
+        sigs.append(w)
+        deduped.append(it)
+    unique = deduped
 
     # Sortierung: neueste zuerst, pro Rubrik max. 14, pro Quelle optional max. max_per_source
     caps = {s["name"]: s["max_per_source"] for s in sources if s.get("max_per_source")}
