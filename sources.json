@@ -56,6 +56,29 @@
       "section": "EU-KI",
       "require_ai": true,
       "note": "Offizielle EU-Pressemitteilungen (AI Act, KI-Strategie, DSGVO)"
+    },
+    {
+      "name": "Hacker News",
+      "url": "https://news.ycombinator.com/rss",
+      "lang": "en",
+      "section": null,
+      "note": "Breites Tech-Portfolio; nur KI-relevante Meldungen kommen durch"
+    },
+    {
+      "name": "Chaos Computer Club (Media)",
+      "url": "https://media.ccc.de/podcast.xml",
+      "lang": "de",
+      "section": "Sicherheit",
+      "require": "(security|sicherheit|privacy|datenschutz|hacker|fuzz|reverse[- ]engineering|exploit|malware|phishing|vulnerab|CVE|cyber|pentest|attack|Angriff|adversarial|hardware|robot|iot|bluetooth|radio|rfid|gps|glitch|fault injection|side[- ]channel)",
+      "max_per_source": 4,
+      "note": "Vortrag-Mitschnitte der CCC-Kongresse und -Campus (Hacker-Sicherheit, Privacy)"
+    },
+    {
+      "name": "Simon Willison",
+      "url": "https://simonwillison.net/atom/everything/",
+      "lang": "en",
+      "section": null,
+      "note": "AI-Kommentare und -Analyse, auch lokale LLMs; nur KI-relevante Posts"
     }
   ]
 }

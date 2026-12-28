@@ -142,6 +142,9 @@ def parse_feed(raw: bytes, source_name: str):
             link = (item.findtext("link") or "").strip()
             date = parse_date(item.findtext("pubDate"))
             summary = strip_html(item.findtext("description") or "")
+            # HN-Feed: Link-Posts haben nur "Comments" als Beschreibung -> leer lassen
+            if summary.strip().lower() == "comments":
+                summary = ""
             out.append({"title": title, "link": link, "date": date,
                         "summary": summary, "source": source_name})
     return out
@@ -156,6 +159,10 @@ def classify(item, source):
         # Bei allgemeinen Quellen mit fester Rubrik (z. B. EU-Kommission)
         # trotzdem nur KI-relevante Items durchlassen.
         if source.get("require_ai") and not AI_RE.search(text):
+            return None
+        # Optionaler Quelle-Filter: nur Items, die auf "require" matchen
+        req = source.get("require")
+        if req and not re.search(req, text, re.IGNORECASE):
             return None
         return source["section"]
     if not AI_RE.search(text):
@@ -207,13 +214,23 @@ def build(days: int, out_path: Path):
         seen.add(key)
         unique.append(it)
 
-    # Sortierung: neueste zuerst, pro Rubrik max. 14
+    # Sortierung: neueste zuerst, pro Rubrik max. 14, pro Quelle optional max. max_per_source
+    caps = {s["name"]: s["max_per_source"] for s in sources if s.get("max_per_source")}
     sections_html, per_section = {}, {}
     for name, icon in SECTIONS:
-        per_section[name] = [
-            it for it in sorted(unique, key=lambda i: i["date"] or cutoff, reverse=True)
-            if it["rubrik"] == name
-        ][:14]
+        pool, used = [], {}
+        for it in sorted(unique, key=lambda i: i["date"] or cutoff, reverse=True):
+            if it["rubrik"] != name:
+                continue
+            cap = caps.get(it["source"], 14)
+            n = used.get(it["source"], 0)
+            if n >= cap:
+                continue
+            pool.append(it)
+            used[it["source"]] = n + 1
+            if len(pool) >= 14:
+                break
+        per_section[name] = pool
 
     # Wochenrückblick: Highlights aus vertrauenswürdigen News-Quellen, sonst beliebige
     news_sources = {"Heise online", "Golem.de", "tagesschau"}
