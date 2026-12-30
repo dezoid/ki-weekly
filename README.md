@@ -3,12 +3,17 @@
 Statische Webseite mit KI-News der letzten Woche, gesammelt aus seriösen Quellen
 (Heise, Golem, tagesschau, arXiv, Hugging Face Blog, EU-Kommission Press Corner).
 
-## Online (GitHub Pages)
-Die Seite läuft als statische `index.html` im Repo-Root. Die Datei wird
-**automatisch** von der GitHub-Action `.github/workflows/weekly.yml` alle
-2 Stunden neu gebaut und hochgeladen (manuell startbar unter
-„Run workflow“). In den Repo-Settings ist **Pages → Deploy from a branch →
-main / root** aktiviert. Commits entstehen nur bei echten Inhaltsänderungen.
+## Online (Netlify)
+Die Seite läuft als statische `index.html` im Repo-Root und ist unter
+https://ki-weekly.netlify.app erreichbar. Netlify ist per GitHub-Integration
+mit dem Repo verbunden und deployt bei jedem Push automatisch neu.
+
+Der Inhalt wird **automatisch** alle 2 Stunden von einem lokalen
+Windows-Aufgabenplaner-Job („KI-News-Update“, Skript `update.ps1`) aktualisiert:
+er holt die aktuellen Artikel, baut `index.html` neu und pusht zu GitHub,
+nur wenn sich der Inhalt wirklich ändert. Die GitHub-Action
+`.github/workflows/weekly.yml` liegt als Fallback im Repo (läuft erst,
+sobald Runner verfügbar sind).
 
 ## Rubriken
 - **Sicherheit** – Cyberangriffe, Schwachstellen (CVEs), Malware, Privacy
