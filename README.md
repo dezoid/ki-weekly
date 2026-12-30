@@ -5,10 +5,10 @@ Statische Webseite mit KI-News der letzten Woche, gesammelt aus seriösen Quelle
 
 ## Online (GitHub Pages)
 Die Seite läuft als statische `index.html` im Repo-Root. Die Datei wird
-**automatisch** von der GitHub-Action `.github/workflows/weekly.yml` jeden
-Montag um 04:30 UTC neu gebaut und hochgeladen (manuell startbar unter
-„Run workflow“). In den Repo-Settings muss **Pages → Deploy from a branch →
-main / root** aktiviert sein.
+**automatisch** von der GitHub-Action `.github/workflows/weekly.yml` alle
+2 Stunden neu gebaut und hochgeladen (manuell startbar unter
+„Run workflow“). In den Repo-Settings ist **Pages → Deploy from a branch →
+main / root** aktiviert. Commits entstehen nur bei echten Inhaltsänderungen.
 
 ## Rubriken
 - **Sicherheit** – Cyberangriffe, Schwachstellen (CVEs), Malware, Privacy
@@ -17,6 +17,9 @@ main / root** aktiviert sein.
 - **KI-Entwicklung** – allgemeine KI-News + Forschungspreprints (arXiv)
 
 Zusätzlich ein automatischer **Wochenrückblick** mit den wichtigsten Meldungen.
+Die Rubriken enthalten täglich neue Artikel, innerhalb der Rubrik nach Tag
+gruppiert; jede Karte hat ein Thumbnail (echtes Bild aus dem Feed oder eine
+generierte Platzhalter-Grafik in der Rubrik-Farbe).
 
 ## Lokal ausführen
 ```powershell

@@ -1,12 +1,15 @@
-name: Täglicher KI-News-Update
+name: KI-News-Update (alle 2 Stunden)
 
-# Baut die Seite täglich neu: neue Artikel der letzten 7 Tage landen
-# in den Rubriken, der Wochenrückblick bleibt die Schau-Übersicht.
-# Zusätzlich manuell Startbar über "Run workflow" (workflow_dispatch).
+# Fragt die Feeds alle 2 Stunden ab: neue Artikel der letzten 7 Tage
+# landen in den Rubriken, der Wochenrückblick bleibt die Schau-Übersicht.
+# Hinweis: GitHub-Schedules können kurz aussetzen werden, wenn das Repo
+# längere Zeit nicht aktiv war; der manuelle "Run workflow" bleibt als
+# Notfall-Hebel (workflow_dispatch) erhalten.
+# Commits gibt es nur bei echten Inhaltsänderungen.
 
 on:
   schedule:
-    - cron: "30 4 * * *"   # täglich um 04:30 UTC (05:30 MEZ / 06:30 MESZ)
+    - cron: "0 */2 * * *"   # alle 2 Stunden (zur vollen 2-Stunden-Uhr UTC)
   workflow_dispatch:
 
 permissions:
