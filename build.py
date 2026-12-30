@@ -22,9 +22,18 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from urllib.parse import quote
 
 BASE = Path(__file__).resolve().parent
 ATOM_NS = "{http://www.w3.org/2005/Atom}"
+MEDIA_NS = "{http://search.yahoo.com/mrss/}"
+DAY_DE = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."]
+RUBRIK_COLORS = {
+    "Sicherheit": "#f27d72",
+    "EU-KI": "#6e9bfa",
+    "Lokale LLMs": "#58c98e",
+    "KI-Entwicklung": "#b58cff",
+}
 
 SECTIONS = [
     ("Sicherheit", "🔒"),
@@ -89,6 +98,40 @@ def strip_html(s: str) -> str:
     return s
 
 
+def _thumb_from_html(text: str):
+    """Erste Bild-URL aus rohem HTML (description/content) ziehen."""
+    m = re.search(r'<img[^>]+src=["\']([^"\']+)["\']', text or "")
+    return html.unescape(m.group(1)) if m else None
+
+
+def initials(source: str) -> str:
+    out = ""
+    for w in source.split():
+        if w[:1].isalnum():
+            out += w[0].upper()
+        if len(out) >= 2:
+            break
+    return out or "KI"
+
+
+def fallback_thumb(rubrik: str, source: str) -> str:
+    """SVG-Thumbnail als Data-URI: Farbbalken der Rubrik + Initialen der Quelle."""
+    color = RUBRIK_COLORS.get(rubrik, "#6e9bfa")
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100">'
+        '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+        '<stop offset="0" stop-color="#182231"/>'
+        f'<stop offset="1" stop-color="{color}" stop-opacity="0.30"/>'
+        "</linearGradient></defs>"
+        '<rect width="160" height="100" fill="url(#g)"/>'
+        f'<rect x="0" y="90" width="160" height="10" fill="{color}" opacity="0.85"/>'
+        f'<text x="80" y="60" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" '
+        f'font-size="38" font-weight="700" fill="#eef2f8">{html.escape(initials(source))}</text>'
+        "</svg>"
+    )
+    return "data:image/svg+xml," + quote(svg, safe="")
+
+
 def parse_date(s):
     s = (s or "").strip()
     if not s:
@@ -129,13 +172,23 @@ def parse_feed(raw: bytes, source_name: str):
                 link = (e.findtext(ATOM_NS + "id") or "").strip()
             date = parse_date(e.findtext(ATOM_NS + "published") or e.findtext(ATOM_NS + "updated"))
             summary = ""
+            thumb = None
             c = e.find(ATOM_NS + "content")
             if c is not None:
                 summary = strip_html(c.text or "")
-            if not summary:
-                summary = strip_html(e.findtext(ATOM_NS + "summary") or "")
+                thumb = _thumb_from_html(html.unescape(c.text or ""))
+            if not thumb:
+                s = e.findtext(ATOM_NS + "summary") or ""
+                if not summary:
+                    summary = strip_html(s)
+                thumb = _thumb_from_html(html.unescape(s))
+            if not thumb:  # media:thumbnail / media:content aus dem RSS-Bild-Standard
+                for el in e.iter():
+                    if el.tag in (MEDIA_NS + "thumbnail", MEDIA_NS + "content") and el.get("url"):
+                        thumb = el.get("url")
+                        break
             out.append({"title": title, "link": link, "date": date,
-                        "summary": summary, "source": source_name})
+                        "summary": summary, "source": source_name, "thumb": thumb})
     else:  # RSS 2.0
         for item in root.findall("./channel/item"):
             title = strip_html(item.findtext("title") or "")
@@ -147,8 +200,15 @@ def parse_feed(raw: bytes, source_name: str):
             # HN-Feed: Link-Posts haben nur "Comments" als Beschreibung -> leer lassen
             if summary.strip().lower() == "comments":
                 summary = ""
+            thumb = None
+            for enc in item.findall("enclosure"):
+                if "image" in (enc.get("type") or ""):
+                    thumb = enc.get("url")
+                    break
+            if not thumb:
+                thumb = _thumb_from_html(item.findtext("description") or "")
             out.append({"title": title, "link": link, "date": date,
-                        "summary": summary, "source": source_name})
+                        "summary": summary, "source": source_name, "thumb": thumb})
     return out
 
 
@@ -378,13 +438,25 @@ def build(days: int, out_path: Path):
   .rubrik-head.s-local .chip {{ border-color: var(--c-local); box-shadow: 0 4px 14px rgba(0,0,0,.3), 0 0 14px var(--g-local); background: var(--g-local); }}
   .rubrik-head.s-dev .chip {{ border-color: var(--c-dev);   box-shadow: 0 4px 14px rgba(0,0,0,.3), 0 0 14px var(--g-dev);  background: var(--g-dev); }}
 
+  /* Tages-Kopfzeilen (täglich neue Artikel) */
+  .dayhead {{ display: flex; align-items: baseline; gap: 10px; margin: 16px 0 8px; }}
+  .dayhead .d {{ font-size: .78rem; letter-spacing: .09em; text-transform: uppercase;
+    font-weight: 700; color: var(--muted); white-space: nowrap; }}
+  .dayhead .n {{ font-size: .72rem; color: var(--dim); padding: 2px 8px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line); white-space: nowrap; }}
+  .dayhead::after {{ content: ""; flex: 1; height: 1px; background: var(--line); }}
+
   /* Artikel-Karten */
   article.card {{ background: var(--panel); border: 1px solid var(--line);
     border-left: 3px solid transparent;
     border-radius: 14px; padding: 15px 18px; margin-bottom: 10px;
+    display: flex; gap: 14px; align-items: flex-start;
     transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }}
   article.card:hover {{ transform: translateY(-2px); border-color: var(--line-hi);
     box-shadow: 0 12px 30px rgba(0,0,0,.4); background: var(--panel-hi); }}
+  article.card .thumb {{ flex: 0 0 92px; width: 92px; height: 60px; object-fit: cover;
+    border-radius: 8px; border: 1px solid var(--line); margin-top: 2px; }}
+  @media (max-width: 640px) {{ article.card {{ gap: 10px; }} article.card .thumb {{ flex-basis: 76px; width: 76px; height: 52px; }} }}
   article.card.a-sec   {{ border-left-color: var(--c-sec); }}
   article.card.a-eu    {{ border-left-color: var(--c-eu); }}
   article.card.a-local {{ border-left-color: var(--c-local); }}
@@ -435,7 +507,7 @@ def build(days: int, out_path: Path):
 <body>
 <div class="wrap" id="top">
 <div class="hero">
-  <div class="kicker"><span class="dot"></span> Wöchentlicher KI-Digest · automatisch kuratiert</div>
+  <div class="kicker"><span class="dot"></span> KI-News · Wochenschau + täglich neue Artikel</div>
   <h1>KI-Wochenrückblick</h1>
   <div class="period"><strong>{period_start.strftime(date_fmt)}</strong> – <strong>{period_end.strftime(date_fmt)}</strong></div>
   <span class="created">erstellt {now.strftime("%d.%m.%Y %H:%M")} UTC</span>
@@ -451,8 +523,9 @@ def build(days: int, out_path: Path):
     # Wochenrückblick-Block
     parts.append('<section class="summary"><h2>Wochenrückblick '
                  '<span class="tag">Das Wichtigste in Kürze</span></h2>')
-    parts.append('<p class="hint">Die maßgeblichsten KI-Meldungen der Woche – '
-                 'automatisch aus den Titeln und Anrissen der Quellen gewählt:</p><ol>')
+    parts.append('<p class="hint">Die großen und wichtigsten Ankündigungen der Woche. '
+                 'Täglich neue Artikel, nach Quelle und Tag sortiert, '
+                 'findest du in den Rubriken darunter:</p><ol>')
     for it in highlights[:8]:
         lead = strip_html(it["summary"])[:220]
         parts.append(
@@ -463,7 +536,7 @@ def build(days: int, out_path: Path):
         )
     parts.append("</ol></section>")
 
-    # Rubriken
+    # Rubriken – täglich neue Artikel, innerhalb der Rubrik nach Tag gruppiert
     sec_cls = ["s-sec", "s-eu", "s-local", "s-dev"]
     for i, (name, icon) in enumerate(SECTIONS):
         items = per_section[name]
@@ -475,11 +548,26 @@ def build(days: int, out_path: Path):
         if not items:
             parts.append('<p class="empty">Keine passenden Artikel in diesem Zeitraum.</p>')
             continue
+        day_counts = {}
         for it in items:
+            d = it["date"].astimezone(datetime.timezone.utc).date() if it["date"] else None
+            day_counts[d] = day_counts.get(d, 0) + 1
+        cur_day = object()  # Sentinel: erste Tages-Kopfzeile erzwingen
+        for it in items:
+            d = it["date"].astimezone(datetime.timezone.utc).date() if it["date"] else None
+            if d != cur_day:
+                cur_day = d
+                label = f'{DAY_DE[d.weekday()]}, {d.strftime("%d.%m.%Y")}' if d else "Ältere Meldungen"
+                parts.append(
+                    f'<div class="dayhead"><span class="d">{label}</span>'
+                    f'<span class="n">{day_counts[d]} neue</span></div>')
             lead = strip_html(it["summary"])[:300]
             datum = it["date"].strftime("%d.%m.%Y") if it["date"] else "–"
+            thumb_url = it.get("thumb") or fallback_thumb(name, it["source"])
             parts.append(
-                f'<article class="card a-{sec_cls[i]}"><div class="kicker">{html.escape(name)}</div>'
+                f'<article class="card a-{sec_cls[i]}">'
+                f'<img class="thumb" src="{html.escape(thumb_url)}" alt="" loading="lazy">'
+                f'<div class="kicker">{html.escape(name)}</div>'
                 f'<h3><a href="{html.escape(it["link"])}">'
                 f'{html.escape(it["title"])}</a></h3>'
                 f'<div class="meta">{html.escape(it["source"])} · {datum}'

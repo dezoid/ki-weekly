@@ -1,11 +1,12 @@
-name: Wöchentlicher KI-Digest
+name: Täglicher KI-News-Update
 
-# Baut die Seite automatisch jede Woche neu und committed das Ergebnis.
+# Baut die Seite täglich neu: neue Artikel der letzten 7 Tage landen
+# in den Rubriken, der Wochenrückblick bleibt die Schau-Übersicht.
 # Zusätzlich manuell Startbar über "Run workflow" (workflow_dispatch).
 
 on:
   schedule:
-    - cron: "30 4 * * 1"   # jeden Montag um 04:30 UTC (05:30 MEZ/06:30 MESZ)
+    - cron: "30 4 * * *"   # täglich um 04:30 UTC (05:30 MEZ / 06:30 MESZ)
   workflow_dispatch:
 
 permissions:
@@ -34,6 +35,6 @@ jobs:
           if git diff --staged --quiet; then
             echo "Keine Änderungen – nichts zu committen."
           else
-            git commit -m "Automatischer Wochenrückblick vom $(date +'%d.%m.%Y')"
+            git commit -m "Automatischer News-Update vom $(date +'%d.%m.%Y')"
             git push
           fi
