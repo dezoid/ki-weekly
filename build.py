@@ -288,7 +288,7 @@ def build(days: int, out_path: Path):
   * {{ box-sizing: border-box; }}
   html {{ scroll-behavior: smooth; }}
   body {{ margin: 0; background: var(--bg); color: var(--text);
-         font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+         font-family: "Inter", "Fira Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
          line-height: 1.6; -webkit-font-smoothing: antialiased; }}
   .wrap {{ max-width: 960px; margin: 0 auto; padding: 0 20px 56px; }}
 
@@ -389,13 +389,22 @@ def build(days: int, out_path: Path):
   article.card.a-eu    {{ border-left-color: var(--c-eu); }}
   article.card.a-local {{ border-left-color: var(--c-local); }}
   article.card.a-dev   {{ border-left-color: var(--c-dev); }}
-  article.card h3 {{ margin: 0 0 8px; font-size: 1rem; font-weight: 600; letter-spacing: -.01em; }}
+  /* Kicker-Label über der Schlagzeile (editorial) */
+  article.card .kicker {{ display: inline-flex; align-items: center; gap: 7px;
+    font-size: .68rem; letter-spacing: .11em; text-transform: uppercase; font-weight: 700;
+    margin: 0 0 6px; color: var(--dim); }}
+  article.card .kicker::before {{ content: ""; width: 16px; height: 2px; border-radius: 1px;
+    background: currentColor; }}
+  article.card.a-sec   .kicker {{ color: var(--c-sec); }}
+  article.card.a-eu    .kicker {{ color: var(--c-eu); }}
+  article.card.a-local .kicker {{ color: var(--c-local); }}
+  article.card.a-dev   .kicker {{ color: var(--c-dev); }}
+  article.card h3 {{ margin: 0 0 8px; font-size: 1.08rem; font-weight: 700;
+    letter-spacing: -.015em; line-height: 1.35; }}
   article.card h3 a {{ color: var(--text); text-decoration: none; }}
   article.card h3 a:hover {{ color: var(--accent); }}
-  .meta {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-    color: var(--dim); font-size: .78rem; }}
-  .meta .badge {{ background: var(--panel-hi); border: 1px solid var(--line);
-    border-radius: 999px; padding: 2px 9px; color: var(--muted); }}
+  /* Magazine-Meta-Zeile */
+  .meta {{ color: var(--dim); font-size: .8rem; letter-spacing: .02em; }}
   .lead {{ margin: 8px 0 0; color: #b9c4d4; font-size: .89rem; }}
   .empty {{ color: var(--dim); font-size: .88rem; margin: 4px 0; }}
 
@@ -470,11 +479,11 @@ def build(days: int, out_path: Path):
             lead = strip_html(it["summary"])[:300]
             datum = it["date"].strftime("%d.%m.%Y") if it["date"] else "–"
             parts.append(
-                f'<article class="card a-{sec_cls[i]}"><h3><a href="{html.escape(it["link"])}">'
+                f'<article class="card a-{sec_cls[i]}"><div class="kicker">{html.escape(name)}</div>'
+                f'<h3><a href="{html.escape(it["link"])}">'
                 f'{html.escape(it["title"])}</a></h3>'
-                f'<div class="meta"><span class="badge">{html.escape(it["source"])}</span>'
-                f'<span class="badge">{datum}</span>'
-                + (f'<span class="badge">{html.escape(it["lang"].upper())}</span>' if it.get("lang") else "")
+                f'<div class="meta">{html.escape(it["source"])} · {datum}'
+                + (f' · {html.escape(it["lang"].upper())}' if it.get("lang") else "")
                 + "</div>"
                 + (f'<p class="lead">{html.escape(lead)}{"…" if len(strip_html(it["summary"])) > 300 else ""}</p>'
                    if lead else "")
